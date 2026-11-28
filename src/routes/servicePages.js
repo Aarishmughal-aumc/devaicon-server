@@ -3,14 +3,14 @@ import mongoose from 'mongoose';
 import { ServicePage } from '../models/ServicePage.js';
 import { requirePermission } from '../middleware/auth.js';
 import { slugify } from '../lib/blog.js';
+import { Redirect } from '../models/Redirect.js';
+import { redirectedPaths, repoint, revalidateRedirects, targetProblem } from '../lib/redirects.js';
 import {
   applyServicePageFields,
   findOverlaps,
-  isCodedSitePath,
   overlapMessage,
   publishProblems,
   readRedirectTarget,
-  serviceSlugOf,
   revalidateServicePage,
   serializeAdminServicePage,
   serializeServicePageSummary,
@@ -51,6 +51,26 @@ const slugTaken = (other) => ({
 /** All pages, for overlap checks: the fields they compare, nothing more. */
 const comparable = () => ServicePage.find().select('title slug status redirectTo seo.focusKeyphrase seo.metaTitle').lean();
 
+/** Why a page can't have this slug, beyond its spelling: taken, or redirected away. */
+async function slugConflict(slug, exceptId) {
+  const other = await ServicePage.findOne({ slug, _id: { $ne: exceptId } }).select('slug title redirectTo').lean();
+  if (other) return slugTaken(other);
+  const r = await Redirect.findOne({ from: `/services/${slug}` }).select('to').lean();
+  if (r) {
+    return {
+      status: 409,
+      error: 'slug_redirected',
+      message: `/services/${slug} redirects to ${r.to} (see Redirects). Remove that redirect first, or choose another URL.`,
+    };
+  }
+  return null;
+}
+
+async function overlapsOf(page) {
+  const [others, redirected] = await Promise.all([comparable(), redirectedPaths()]);
+  return findOverlaps(page, others, redirected);
+}
+
 const send = (res, problem) =>
   res.status(problem.status).json({ error: problem.error, message: problem.message });
 
@@ -89,8 +109,8 @@ router.post('/', async (req, res) => {
   try {
     const base = [slugify(rawSlug), slugify(page.title)].find((s) => !serviceSlugProblem(s));
     if (base) {
-      const other = await ServicePage.findOne({ slug: base }).select('slug title redirectTo').lean();
-      if (other) return send(res, slugTaken(other));
+      const conflict = await slugConflict(base);
+      if (conflict) return send(res, conflict);
       page.slug = base;
     } else {
       page.slug = await untitledSlug();
@@ -124,8 +144,8 @@ router.patch('/:id', async (req, res) => {
       }
       const slugProblem = serviceSlugProblem(slug);
       if (slugProblem) return res.status(400).json({ error: 'invalid', message: slugProblem });
-      const other = await ServicePage.findOne({ slug, _id: { $ne: page._id } }).select('slug title redirectTo').lean();
-      if (other) return send(res, slugTaken(other));
+      const conflict = await slugConflict(slug, page._id);
+      if (conflict) return send(res, conflict);
       page.slug = slug;
     }
   }
@@ -148,7 +168,7 @@ router.patch('/:id', async (req, res) => {
 router.get('/:id/overlaps', async (req, res) => {
   const page = await loadPage(req, res);
   if (!page) return;
-  res.json({ overlaps: findOverlaps(page, await comparable()) });
+  res.json({ overlaps: await overlapsOf(page) });
 });
 
 /**
@@ -175,7 +195,7 @@ router.post('/:id/publish', async (req, res) => {
     });
   }
   if (page.status !== 'published' && req.body?.allowOverlap !== true) {
-    const overlaps = findOverlaps(page, await comparable());
+    const overlaps = await overlapsOf(page);
     if (overlaps.length > 0) {
       return res.status(409).json({ error: 'overlap', message: overlapMessage(overlaps), overlaps });
     }
@@ -230,35 +250,19 @@ router.post('/:id/redirect', async (req, res) => {
   const own = `/services/${page.slug}`;
   if (to === own) return res.status(400).json({ error: 'invalid', message: 'A page can’t redirect to itself.' });
 
-  const slug = serviceSlugOf(to);
-  const other = slug ? await ServicePage.findOne({ slug }).lean() : null;
-  if (other) {
-    if (other.redirectTo) {
-      return res.status(400).json({
-        error: 'invalid',
-        message: `${to} itself redirects to ${other.redirectTo}. Redirect to ${other.redirectTo} instead.`,
-      });
-    }
-    if (other.status !== 'published') {
-      return res.status(400).json({ error: 'invalid', message: `${to} is a draft. Publish it first, then redirect to it.` });
-    }
-  } else if (!isCodedSitePath(to) && !/^\/(insights|careers)\/[a-z0-9-]+$/.test(to)) {
-    return res.status(400).json({
-      error: 'invalid',
-      message: `There's no page at ${to}. Redirect to a live service page or another page on the site.`,
-    });
-  }
+  const problem = await targetProblem(to);
+  if (problem) return res.status(400).json({ error: 'invalid', message: problem });
 
   page.redirectTo = to;
   page.updatedBy = req.user.username;
   await page.save();
-  const repointed = await ServicePage.find({ redirectTo: own }).select('slug').lean();
-  if (repointed.length) await ServicePage.updateMany({ redirectTo: own }, { $set: { redirectTo: to } });
-  revalidateServicePage(page.slug, ...repointed.map((p) => p.slug));
+  const repointed = await repoint(own, to);
+  revalidateServicePage(page.slug);
+  revalidateRedirects();
 
   res.json({
     page: serializeAdminServicePage(page),
-    repointed: repointed.length,
+    repointed,
     linkedFrom: await pagesLinkingTo(own, page._id),
   });
 });

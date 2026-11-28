@@ -12,6 +12,7 @@ import {
 } from '../lib/postView.js';
 import { readApplicant, readResume, serializePublicJob } from '../lib/careers.js';
 import { serializePublicServicePage } from '../lib/servicePages.js';
+import { redirectMap } from '../lib/redirects.js';
 import { str } from '../lib/fields.js';
 import { checkRateLimit, getClientIp, recordFailure } from '../middleware/rateLimit.js';
 
@@ -142,16 +143,15 @@ router.get('/service-pages', async (_req, res) => {
 });
 
 /**
- * Retired service pages: `{ "/services/old": "/new" }`. The site answers each
- * old address with a 301, whatever the page's status.
+ * Every redirect the site serves, `{ "/old": "/new" }`: retired service
+ * pages and the Redirects module's. The site answers each with a 301.
  */
-router.get('/service-redirects', async (_req, res) => {
+router.get('/redirects', async (_req, res) => {
   try {
-    const pages = await ServicePage.find({ redirectTo: { $nin: ['', null] } }).select('slug redirectTo').lean();
     res.set('Cache-Control', 'public, max-age=30');
-    res.json({ redirects: Object.fromEntries(pages.map((p) => [`/services/${p.slug}`, p.redirectTo])) });
+    res.json({ redirects: await redirectMap() });
   } catch (e) {
-    console.error('GET /public/service-redirects failed:', e?.message ?? e);
+    console.error('GET /public/redirects failed:', e?.message ?? e);
     res.status(500).json({ error: 'db_error' });
   }
 });

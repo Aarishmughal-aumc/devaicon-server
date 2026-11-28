@@ -501,10 +501,11 @@ function overlapKind(mine, theirs) {
 
 /**
  * Other pages aimed at the same search as `page`: live dashboard pages that
- * aren't redirected, and the pages written in code. `others` are the
+ * aren't redirected, and the pages written in code that aren't either
+ * (`redirectedPaths`, from the Redirects module). `others` are the
  * dashboard's pages (any status; drafts and redirected ones are skipped).
  */
-export function findOverlaps(page, others) {
+export function findOverlaps(page, others, redirectedPaths = new Set()) {
   const mine = phrasesOf(page);
   if (mine.length === 0) return [];
   const found = [];
@@ -514,6 +515,7 @@ export function findOverlaps(page, others) {
     if (hit) found.push({ path: servicePath(o.slug), title: o.title, id: String(o._id), ...hit });
   }
   for (const s of SITE_PAGES) {
+    if (redirectedPaths.has(s.path)) continue;
     const theirs = [...s.searches, s.title].map(normalizePhrase).filter(Boolean);
     const hit = overlapKind(mine, theirs);
     if (hit) found.push({ path: s.path, title: s.title, id: '', ...hit });
@@ -532,7 +534,7 @@ export function overlapMessage(overlaps) {
 // ------------------------------------------------------------ redirects
 
 // Site areas a retired page may never point into.
-const NOT_TARGETS = ['/dashboard', '/api', '/login', '/legacy', '/services/preview'];
+const NOT_TARGETS = ['/dashboard', '/admin', '/api', '/login', '/legacy', '/services/preview'];
 
 /**
  * A redirect target as typed, made a site path: an https://devaicon.com URL
