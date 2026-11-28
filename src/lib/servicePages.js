@@ -1,5 +1,6 @@
 import { SLUG_RE, revalidate } from './blog.js';
 import { safeUrl, str } from './fields.js';
+import { CODED_SERVICE_SLUGS, SITE_PAGES, isCodedSitePath } from './sitePages.js';
 
 // Service pages built from content blocks: the block catalogue, how a page's
 // fields are read from a request, and how pages leave the API.
@@ -35,8 +36,9 @@ export const PARENTS = [
 ];
 
 export const MAX_BLOCKS = 40;
-// Paths under /services the site uses for its own pages.
-const RESERVED_SLUGS = new Set(['preview']);
+// Paths under /services the site uses for its own pages, including the
+// service pages written in code: a dashboard page there would never be seen.
+const RESERVED_SLUGS = new Set(['preview', ...CODED_SERVICE_SLUGS]);
 
 const text = (max, extra = {}) => ({ kind: 'text', max, ...extra });
 const area = (max, extra = {}) => ({ kind: 'textarea', max, ...extra });
@@ -429,6 +431,7 @@ export function serializeServicePageSummary(p) {
     title: p.title,
     slug: p.slug,
     status: p.status,
+    redirectTo: p.redirectTo ?? '',
     noindex: Boolean(p.seo?.noindex),
     blockCount: (p.blocks ?? []).length,
     publishedAt: iso(p.publishedAt),
@@ -460,3 +463,104 @@ export function serializePublicServicePage(p, { full = false } = {}) {
   };
   return full ? { ...base, ...content(p), status: p.status } : base;
 }
+
+// ------------------------------------------------------------ overlaps
+
+/** A search phrase as compared: lowercase words, "&" as "and", no punctuation. */
+export function normalizePhrase(value) {
+  return String(value ?? '')
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+// A phrase this long that sits inside another page's phrase counts as close.
+const CLOSE_MIN_WORDS = 3;
+
+/** The searches a dashboard page is aimed at: its keyphrase and titles. */
+function phrasesOf(p) {
+  return [p.seo?.focusKeyphrase, p.title, p.seo?.metaTitle].map(normalizePhrase).filter(Boolean);
+}
+
+/** How two sets of phrases overlap: 'same', 'close', or null. */
+function overlapKind(mine, theirs) {
+  for (const a of mine) for (const b of theirs) if (a === b) return { kind: 'same', phrase: a };
+  const contains = (long, short) =>
+    short.split(' ').length >= CLOSE_MIN_WORDS && ` ${long} `.includes(` ${short} `);
+  for (const a of mine) {
+    for (const b of theirs) {
+      if (contains(a, b)) return { kind: 'close', phrase: b };
+      if (contains(b, a)) return { kind: 'close', phrase: a };
+    }
+  }
+  return null;
+}
+
+/**
+ * Other pages aimed at the same search as `page`: live dashboard pages that
+ * aren't redirected, and the pages written in code. `others` are the
+ * dashboard's pages (any status; drafts and redirected ones are skipped).
+ */
+export function findOverlaps(page, others) {
+  const mine = phrasesOf(page);
+  if (mine.length === 0) return [];
+  const found = [];
+  for (const o of others) {
+    if (String(o._id) === String(page._id) || o.status !== 'published' || o.redirectTo) continue;
+    const hit = overlapKind(mine, phrasesOf(o));
+    if (hit) found.push({ path: servicePath(o.slug), title: o.title, id: String(o._id), ...hit });
+  }
+  for (const s of SITE_PAGES) {
+    const theirs = [...s.searches, s.title].map(normalizePhrase).filter(Boolean);
+    const hit = overlapKind(mine, theirs);
+    if (hit) found.push({ path: s.path, title: s.title, id: '', ...hit });
+  }
+  return found;
+}
+
+/** The overlaps as one sentence, for a refused publish. */
+export function overlapMessage(overlaps) {
+  const list = overlaps
+    .map((o) => `${o.path} (${o.kind === 'same' ? 'same search' : 'close'}: “${o.phrase}”)`)
+    .join(', ');
+  return `Another page already answers this search: ${list}. Two pages for one search compete in Google. Improve that page instead, or redirect one of them to the other.`;
+}
+
+// ------------------------------------------------------------ redirects
+
+// Site areas a retired page may never point into.
+const NOT_TARGETS = ['/dashboard', '/api', '/login', '/legacy', '/services/preview'];
+
+/**
+ * A redirect target as typed, made a site path: an https://devaicon.com URL
+ * loses its origin, a trailing slash, query and hash go. Returns
+ * `{ path }` or `{ problem }`. Whether the path is a page is checked by the
+ * route, which knows the dashboard's pages.
+ */
+export function readRedirectTarget(value) {
+  let v = str(value, 300);
+  if (!v) return { problem: 'Enter the address of the page to send visitors to.' };
+  v = v.replace(/^https?:\/\/(www\.)?devaicon\.com(?=\/|$)/i, '');
+  if (!v) v = '/';
+  if (!v.startsWith('/') || v.startsWith('//')) {
+    return { problem: 'Enter a page on this site, starting with / (for example /services/cloud-migration).' };
+  }
+  v = v.replace(/[?#].*$/, '');
+  if (v.length > 1) v = v.replace(/\/+$/, '');
+  v = v.toLowerCase();
+  if (NOT_TARGETS.some((p) => v === p || v.startsWith(`${p}/`))) {
+    return { problem: `${v} isn't a public page.` };
+  }
+  return { path: v };
+}
+
+/** The slug of a /services/<slug> path, or null. */
+export function serviceSlugOf(path) {
+  const m = /^\/services\/([a-z0-9-]+)$/.exec(path);
+  return m ? m[1] : null;
+}
+
+export { isCodedSitePath };

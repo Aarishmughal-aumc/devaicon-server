@@ -45,6 +45,10 @@ const servicePageSchema = new mongoose.Schema(
     serviceType: { type: String, default: '', trim: true, maxlength: 120 },
     areaServed: { type: String, default: '', trim: true, maxlength: 80 },
 
+    // Set when the page is retired: its address answers with a 301 to this
+    // site path instead, whatever its status. See routes/servicePages.js.
+    redirectTo: { type: String, default: '', trim: true, index: true },
+
     status: { type: String, enum: SERVICE_PAGE_STATUSES, default: 'draft', index: true },
     publishedAt: { type: Date, default: null },
 

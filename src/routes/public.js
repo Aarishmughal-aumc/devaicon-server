@@ -130,7 +130,10 @@ router.get('/jobs/:slug', async (req, res) => {
 // Live service pages, newest first: what the sitemap and llms.txt list.
 router.get('/service-pages', async (_req, res) => {
   try {
-    const pages = await ServicePage.find({ status: 'published' }).select('-blocks').sort({ publishedAt: -1 }).lean();
+    const pages = await ServicePage.find({ status: 'published', redirectTo: { $in: ['', null] } })
+      .select('-blocks')
+      .sort({ publishedAt: -1 })
+      .lean();
     res.json({ pages: pages.map((p) => serializePublicServicePage(p)) });
   } catch (e) {
     console.error('GET /public/service-pages failed:', e?.message ?? e);
@@ -138,9 +141,27 @@ router.get('/service-pages', async (_req, res) => {
   }
 });
 
+/**
+ * Retired service pages: `{ "/services/old": "/new" }`. The site answers each
+ * old address with a 301, whatever the page's status.
+ */
+router.get('/service-redirects', async (_req, res) => {
+  try {
+    const pages = await ServicePage.find({ redirectTo: { $nin: ['', null] } }).select('slug redirectTo').lean();
+    res.set('Cache-Control', 'public, max-age=30');
+    res.json({ redirects: Object.fromEntries(pages.map((p) => [`/services/${p.slug}`, p.redirectTo])) });
+  } catch (e) {
+    console.error('GET /public/service-redirects failed:', e?.message ?? e);
+    res.status(500).json({ error: 'db_error' });
+  }
+});
+
+// A redirected page sends only where it went: `{ redirectTo }`.
 router.get('/service-pages/:slug', async (req, res) => {
   const slug = String(req.params.slug).toLowerCase();
   try {
+    const moved = await ServicePage.findOne({ slug, redirectTo: { $nin: ['', null] } }).select('redirectTo').lean();
+    if (moved) return res.json({ redirectTo: moved.redirectTo });
     const page = await ServicePage.findOne({ slug, status: 'published' }).lean();
     if (!page) return res.status(404).json({ error: 'not_found' });
     res.json({ page: serializePublicServicePage(page, { full: true }) });
