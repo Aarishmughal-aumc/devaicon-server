@@ -3,8 +3,7 @@ import mongoose from 'mongoose';
 import { ServicePage } from '../models/ServicePage.js';
 import { requirePermission } from '../middleware/auth.js';
 import { slugify } from '../lib/blog.js';
-import { Redirect } from '../models/Redirect.js';
-import { redirectedPaths, repoint, revalidateRedirects, targetProblem } from '../lib/redirects.js';
+import { repoint, revalidateRedirects, targetProblem } from '../lib/redirects.js';
 import {
   applyServicePageFields,
   findOverlaps,
@@ -51,24 +50,14 @@ const slugTaken = (other) => ({
 /** All pages, for overlap checks: the fields they compare, nothing more. */
 const comparable = () => ServicePage.find().select('title slug status redirectTo seo.focusKeyphrase seo.metaTitle').lean();
 
-/** Why a page can't have this slug, beyond its spelling: taken, or redirected away. */
+/** Why a page can't have this slug, beyond its spelling: another page has it. */
 async function slugConflict(slug, exceptId) {
   const other = await ServicePage.findOne({ slug, _id: { $ne: exceptId } }).select('slug title redirectTo').lean();
-  if (other) return slugTaken(other);
-  const r = await Redirect.findOne({ from: `/services/${slug}` }).select('to').lean();
-  if (r) {
-    return {
-      status: 409,
-      error: 'slug_redirected',
-      message: `/services/${slug} redirects to ${r.to} (see Redirects). Remove that redirect first, or choose another URL.`,
-    };
-  }
-  return null;
+  return other ? slugTaken(other) : null;
 }
 
 async function overlapsOf(page) {
-  const [others, redirected] = await Promise.all([comparable(), redirectedPaths()]);
-  return findOverlaps(page, others, redirected);
+  return findOverlaps(page, await comparable());
 }
 
 const send = (res, problem) =>

@@ -6,6 +6,8 @@ import { ensureBootstrapAdmin } from './lib/bootstrapAdmin.js';
 import { ensureBlogSeed } from './lib/blogSeed.js';
 import { ensureJobsSeed } from './lib/jobsSeed.js';
 import { startScheduler } from './lib/scheduler.js';
+import { migrateMovedPaths } from './lib/servicePages.js';
+import { ServicePage } from './models/ServicePage.js';
 
 async function main() {
   await connectDB();
@@ -13,6 +15,7 @@ async function main() {
   await ensureBootstrapAdmin();
   await ensureBlogSeed();
   await ensureJobsSeed();
+  await migrateMovedPaths(ServicePage);
   const app = createApp();
   app.listen(env.port, () => {
     console.log(`[server] listening on http://localhost:${env.port}`);

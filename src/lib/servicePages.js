@@ -1,6 +1,6 @@
 import { SLUG_RE, revalidate } from './blog.js';
 import { safeUrl, str } from './fields.js';
-import { CODED_SERVICE_SLUGS, SITE_PAGES, isCodedSitePath } from './sitePages.js';
+import { CODED_SERVICE_SLUGS, MOVED_PATHS, SITE_PAGES, isCodedSitePath } from './sitePages.js';
 
 // Service pages built from content blocks: the block catalogue, how a page's
 // fields are read from a request, and how pages leave the API.
@@ -20,19 +20,22 @@ export const ICONS = [
   'monitor', 'zap', 'target', 'lightbulb', 'clipboard-check', 'file-text', 'search',
   'handshake', 'gauge', 'network', 'puzzle', 'clock', 'badge-check', 'coins',
   'shopping-cart', 'heart-pulse', 'factory', 'landmark',
+  // The icons the capability and industry sections were written with.
+  'dollar-sign', 'store', 'heart', 'hammer', 'eye', 'glasses', 'palette', 'pen-tool',
+  'git-branch', 'refresh-cw', 'bar-chart',
 ];
 
 /** Breadcrumb parents a page may sit under; '' puts it straight under Home. */
 export const PARENTS = [
   '',
   '/whatwedo',
-  '/capabilities/intelligent-systems-data',
-  '/capabilities/application-software-development',
-  '/capabilities/infrastructure-enterprise-systems',
-  '/capabilities/consulting-transformation',
-  '/capabilities/open-edx-services',
+  '/services/capabilities-intelligent-systems-data',
+  '/services/capabilities-application-software-development',
+  '/services/capabilities-infrastructure-enterprise-systems',
+  '/services/capabilities-consulting-transformation',
+  '/services/capabilities-open-edx-services',
   '/industries',
-  '/engagement-models',
+  '/services/engagement-models',
 ];
 
 export const MAX_BLOCKS = 40;
@@ -45,9 +48,14 @@ const area = (max, extra = {}) => ({ kind: 'textarea', max, ...extra });
 const md = (max, extra = {}) => ({ kind: 'markdown', max, ...extra });
 
 const HEADING = text(120);
+// Cells per table row (and so table columns); matches the client.
+const MAX_CELLS = 6;
+const LINES = { kind: 'strings', max: 300, maxItems: 12 };
+const YES_NO = { kind: 'select', options: ['yes', 'no'] };
 
 export const BLOCKS = {
-  richText: { label: 'Text section', fields: { heading: HEADING, body: md(8000, { required: true }) } },
+  // A heading alone may open a section that starts with an image or callout.
+  richText: { label: 'Text section', fields: { heading: HEADING, body: md(8000) } },
   featureGrid: {
     label: 'Feature grid',
     fields: {
@@ -104,7 +112,8 @@ export const BLOCKS = {
     fields: {
       heading: HEADING,
       intro: md(1000),
-      columns: { kind: 'strings', max: 80, required: true, minItems: 2, maxItems: 5 },
+      // A heading may be blank, e.g. the table's top-left corner.
+      columns: { kind: 'strings', max: 80, required: true, minItems: 2, maxItems: MAX_CELLS, keepEmpty: true },
       rows: { kind: 'rows', max: 300, required: true, minItems: 1, maxItems: 20 },
       caption: text(200),
     },
@@ -181,9 +190,87 @@ export const BLOCKS = {
       },
     },
   },
+
+  // Full width, outside the text column: the sections the capability and
+  // industry pages were first built with, and the related-pages band.
+  relatedBand: {
+    label: 'Related pages (full width)',
+    fields: {
+      heading: text(120, { required: true }),
+      items: {
+        kind: 'items',
+        required: true,
+        minItems: 1,
+        maxItems: 6,
+        fields: {
+          title: text(100, { required: true }),
+          description: area(200),
+          path: { kind: 'url', required: true },
+          image: { kind: 'image', required: true },
+        },
+      },
+    },
+  },
+  capabilitySection: {
+    label: 'Capability section',
+    fields: {
+      heading: text(120, { required: true }),
+      intro: area(600),
+      showGroups: YES_NO,
+      items: {
+        kind: 'items',
+        required: true,
+        minItems: 1,
+        maxItems: 12,
+        fields: {
+          anchor: text(80),
+          title: text(100, { required: true }),
+          icon: { kind: 'icon' },
+          image: { kind: 'image', required: true },
+          description: area(1000, { required: true }),
+          solutions: LINES,
+          more: area(1000),
+          linkLabel: text(80),
+          linkUrl: { kind: 'url' },
+        },
+      },
+    },
+  },
+  industryDetail: {
+    label: 'Industry section',
+    fields: {
+      anchor: text(80),
+      title: text(120, { required: true }),
+      icon: { kind: 'icon' },
+      image: { kind: 'image', required: true },
+      imageAlt: text(200),
+      context: area(1500, { required: true }),
+      painPoints: LINES,
+      approach: area(1500),
+      solutions: LINES,
+      more: area(1000),
+      futureHeading: text(120),
+      futurePoints: { ...LINES, maxItems: 10 },
+      showGroups: YES_NO,
+    },
+  },
+  linkTiles: {
+    label: 'Link tiles',
+    fields: {
+      heading: text(120, { required: true }),
+      linkLabel: text(60),
+      linkUrl: { kind: 'url' },
+      items: {
+        kind: 'items',
+        required: true,
+        minItems: 1,
+        maxItems: 12,
+        fields: { icon: { kind: 'icon' }, title: text(100, { required: true }), path: { kind: 'url', required: true } },
+      },
+    },
+  },
 };
 
-const MAX_CELLS = 5;
 
 /**
  * One field's value, read and capped. Returns `{ value }`, or `{ problem }`
@@ -205,13 +292,12 @@ function readField(spec, raw, where) {
       return { value: ICONS.includes(raw) ? raw : ICONS[0] };
     case 'select':
       return { value: spec.options.includes(String(raw)) ? String(raw) : spec.options[0] };
-    case 'strings':
-      return {
-        value: (Array.isArray(raw) ? raw : [])
-          .map((s) => str(s, spec.max))
-          .filter(Boolean)
-          .slice(0, spec.maxItems),
-      };
+    case 'strings': {
+      const all = (Array.isArray(raw) ? raw : []).map((s) => str(s, spec.max));
+      if (!spec.keepEmpty) return { value: all.filter(Boolean).slice(0, spec.maxItems) };
+      while (all.length && !all[all.length - 1]) all.pop();
+      return { value: all.slice(0, spec.maxItems) };
+    }
     case 'rows':
       return {
         value: (Array.isArray(raw) ? raw : [])
@@ -305,6 +391,8 @@ export function applyServicePageFields(page, body) {
   if (body.label !== undefined) page.label = str(body.label, 60);
   if (body.subtitle !== undefined) page.subtitle = str(body.subtitle, 400);
   if (body.heroButtonText !== undefined) page.heroButtonText = str(body.heroButtonText, 40);
+  if (body.showHeroButton !== undefined) page.showHeroButton = body.showHeroButton !== false;
+  if (body.breadcrumbName !== undefined) page.breadcrumbName = str(body.breadcrumbName, 80);
   if (body.serviceType !== undefined) page.serviceType = str(body.serviceType, 120);
   if (body.areaServed !== undefined) page.areaServed = str(body.areaServed, 80);
   if (body.icon !== undefined) page.icon = ICONS.includes(body.icon) ? body.icon : ICONS[0];
@@ -373,6 +461,7 @@ function blockGaps(block) {
       gaps.push(withArticle(said(key)));
     }
   }
+  if (block.type === 'richText' && !block.heading && !block.body) gaps.push('a heading or text');
   return gaps;
 }
 
@@ -417,6 +506,8 @@ function content(p) {
     heroImage: p.heroImage ?? '',
     heroButtonText: p.heroButtonText ?? '',
     heroButtonLink: p.heroButtonLink ?? '',
+    showHeroButton: p.showHeroButton !== false,
+    breadcrumbName: p.breadcrumbName ?? '',
     parent: p.parent ?? '',
     blocks: p.blocks ?? [],
     seo: seoOf(p),
@@ -501,11 +592,10 @@ function overlapKind(mine, theirs) {
 
 /**
  * Other pages aimed at the same search as `page`: live dashboard pages that
- * aren't redirected, and the pages written in code that aren't either
- * (`redirectedPaths`, from the Redirects module). `others` are the
+ * aren't redirected, and the pages written in code. `others` are the
  * dashboard's pages (any status; drafts and redirected ones are skipped).
  */
-export function findOverlaps(page, others, redirectedPaths = new Set()) {
+export function findOverlaps(page, others) {
   const mine = phrasesOf(page);
   if (mine.length === 0) return [];
   const found = [];
@@ -515,7 +605,6 @@ export function findOverlaps(page, others, redirectedPaths = new Set()) {
     if (hit) found.push({ path: servicePath(o.slug), title: o.title, id: String(o._id), ...hit });
   }
   for (const s of SITE_PAGES) {
-    if (redirectedPaths.has(s.path)) continue;
     const theirs = [...s.searches, s.title].map(normalizePhrase).filter(Boolean);
     const hit = overlapKind(mine, theirs);
     if (hit) found.push({ path: s.path, title: s.title, id: '', ...hit });
@@ -566,3 +655,18 @@ export function serviceSlugOf(path) {
 }
 
 export { isCodedSitePath };
+
+/**
+ * Saved pages that still point at a content page's old address, as their
+ * breadcrumb parent or redirect target, are pointed at its new one. Runs at
+ * start-up; does nothing once every page is up to date.
+ */
+export async function migrateMovedPaths(ServicePage) {
+  let n = 0;
+  for (const [from, to] of Object.entries(MOVED_PATHS)) {
+    const a = await ServicePage.updateMany({ parent: from }, { $set: { parent: to } });
+    const b = await ServicePage.updateMany({ redirectTo: from }, { $set: { redirectTo: to } });
+    n += a.modifiedCount + b.modifiedCount;
+  }
+  if (n) console.log(`[services] pointed ${n} saved setting(s) at moved pages' new addresses`);
+}

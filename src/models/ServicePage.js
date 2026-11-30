@@ -21,6 +21,10 @@ const servicePageSchema = new mongoose.Schema(
     heroImage: { type: String, default: '', trim: true },
     heroButtonText: { type: String, default: '', trim: true, maxlength: 40 },
     heroButtonLink: { type: String, default: '', trim: true },
+    // False hides the hero's button, as on the capability and industry pages.
+    showHeroButton: { type: Boolean, default: true },
+    // The page's name in the breadcrumb trail; the title when empty.
+    breadcrumbName: { type: String, default: '', trim: true, maxlength: 80 },
     // The breadcrumb between Home and this page; '' for none.
     parent: { type: String, default: '/whatwedo' },
 

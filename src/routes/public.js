@@ -143,8 +143,8 @@ router.get('/service-pages', async (_req, res) => {
 });
 
 /**
- * Every redirect the site serves, `{ "/old": "/new" }`: retired service
- * pages and the Redirects module's. The site answers each with a 301.
+ * Retired service pages, `{ "/services/old": "/new" }`. The site answers
+ * each with a 301.
  */
 router.get('/redirects', async (_req, res) => {
   try {
