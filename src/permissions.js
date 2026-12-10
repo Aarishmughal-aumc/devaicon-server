@@ -84,6 +84,13 @@ export const PERMISSIONS = [
       'Build service pages from content blocks, import and export them, and publish or remove them.',
   },
   {
+    key: 'sitemap.manage',
+    group: 'Website',
+    label: 'Manage the sitemap',
+    description:
+      'See which pages /sitemap.xml lists, hide pages from it and rebuild it.',
+  },
+  {
     key: 'users.manage',
     group: 'Team',
     label: 'Manage users',

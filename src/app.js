@@ -19,6 +19,7 @@ import publicRoutes from "./routes/public.js";
 import jobsRoutes from "./routes/jobs.js";
 import applicationsRoutes from "./routes/applications.js";
 import servicePagesRoutes from "./routes/servicePages.js";
+import sitemapRoutes from "./routes/sitemap.js";
 import {
   authorsRouter,
   ctasRouter,
@@ -65,6 +66,7 @@ export function createApp() {
   app.use("/api/jobs", jobsRoutes);
   app.use("/api/applications", applicationsRoutes);
   app.use("/api/service-pages", servicePagesRoutes);
+  app.use("/api/sitemap", sitemapRoutes);
   app.use("/api/public", publicRoutes);
 
   app.use((_req, res) => res.status(404).json({ error: "not_found" }));

@@ -13,6 +13,7 @@ import {
 import { readApplicant, readResume, serializePublicJob } from '../lib/careers.js';
 import { serializePublicServicePage } from '../lib/servicePages.js';
 import { redirectMap } from '../lib/redirects.js';
+import { excludedPaths } from '../lib/sitemap.js';
 import { str } from '../lib/fields.js';
 import { checkRateLimit, getClientIp, recordFailure } from '../middleware/rateLimit.js';
 
@@ -152,6 +153,16 @@ router.get('/redirects', async (_req, res) => {
     res.json({ redirects: await redirectMap() });
   } catch (e) {
     console.error('GET /public/redirects failed:', e?.message ?? e);
+    res.status(500).json({ error: 'db_error' });
+  }
+});
+
+// Paths hidden from the sitemap in the dashboard: `{ paths: ["/a", ...] }`.
+router.get('/sitemap-exclusions', async (_req, res) => {
+  try {
+    res.json({ paths: await excludedPaths() });
+  } catch (e) {
+    console.error('GET /public/sitemap-exclusions failed:', e?.message ?? e);
     res.status(500).json({ error: 'db_error' });
   }
 });
